@@ -21,7 +21,7 @@ INSTALL
   4. Eject the drive in Windows, THEN press B on the PyGamer (it reboots and scans /carts).
   Up to 32 cartridges are listed (sorted by name). File names must be under 20 characters, *.arc.
   Diagnostics (Settings > Diagnostics, page 3) shows how many carts were found and how many were skipped.
-  Scores, play counts and 16 save bytes per cart live in /arcadia/carts.bin (checksummed, written
+  Scores, play counts and 64 save bytes per cart live in /arcadia/carts.bin (checksummed, written
   atomically). Deleting a cart file keeps its record; deleting carts.bin resets all cart scores.
 
 THE LANGUAGE (ARCL)
@@ -70,14 +70,14 @@ BUILTINS  (x,y in pixels, 0,0 = top left of the 160x128 screen; c = colour)
             burst(x,y,count,c) particles (drawn on top automatically)   shake(ms,power 1..4)   led(r,g,b,ms)
   game      addscore(n) score(n) getscore()   gameover("HEADLINE")  ends the round (score is recorded)
             hiscore() best for this tier (-1 if none)   tier() 0..3   player() 1|2   twop() 1 in 2P mode
-            saveget(i) saveset(i,v) 16 persistent bytes (0..255) per cart
+            saveget(i) saveset(i,v) 64 persistent bytes (index 0..63, values 0..255) per cart
 
 LIMITS (checked by the compiler, enforced by the VM)
   code 8 KB, strings 2 KB, 64 sprites, 1024 mem words, 128 globals, 60 locals/function, 12 nested calls,
   data stack 64. At most 30000 opcodes per frame ("Cart too slow" error). Any fault (bad memory/
   array/sprite/string access, stack overflow, running off the code) stops the cart, shows its message
   and returns to the picker. A cart cannot touch the drive or anything outside its own memory; the
-  16 save bytes are the only thing it can persist. A cart needs about 4-9 KB of free RAM while it runs
+  64 save bytes are the only thing it can persist. A cart needs about 4-9 KB of free RAM while it runs
   (loaded when you press play, freed when you leave) and says "Not enough memory" if that fails.
 
 FILE FORMAT "ARC1" (little endian)

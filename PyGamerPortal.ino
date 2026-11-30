@@ -97,7 +97,8 @@ struct CartEntry {
   uint8_t flags;     // bit0 supports 2P, bit1 lower score is better
   uint32_t key;      // FNV-1a of the lower-case file name (links the entry to its carts.bin record)
 };
-struct CartRec { uint32_t key; uint16_t plays; uint16_t pad; int32_t best[4]; uint8_t save[16]; };
+#define CART_SAVE 64   // persistent bytes per cartridge (carts.bin format ACB2; the old 16-byte ACB1 files are still read)
+struct CartRec { uint32_t key; uint16_t plays; uint16_t pad; int32_t best[4]; uint8_t save[CART_SAVE]; };
 struct CartInfo { uint16_t codeLen, strLen, memWords, memInit, initAddr, frameAddr; uint8_t nspr, flags, col; uint32_t sum; };
 struct CartVm {
   const uint8_t* code;
@@ -111,7 +112,7 @@ struct CartVm {
   int32_t score;
   const char* err;
   uint16_t pal[8];
-  uint8_t save[16];
+  uint8_t save[CART_SAVE];
   int16_t g[CV_GLOBALS];
   int16_t st[CV_STACK];
   int16_t ls[CV_LOCALS];
@@ -4298,7 +4299,7 @@ static uint8_t s_cartBad = 0;        // files in /carts that were skipped (bad h
 static bool s_cartDirOk = false;     // /carts exists
 static uint8_t s_romN = 0;           // CHIP-8 ROMs found in /roms (counted at boot, for Diagnostics)
 static bool s_romDirOk = false;
-// /arcadia/carts.bin: per-cart plays, best score per tier and 16 save bytes
+// /arcadia/carts.bin: per-cart plays, best score per tier and 64 save bytes
 static CartRec s_cbRec[CART_MAX];
 static uint8_t s_cbN = 0;
 static bool cartIsId(int g) { return g >= CART_BASE && g < CART_BASE + (int)s_cartN; }
@@ -28728,21 +28729,32 @@ static bool cartParseHdr(const uint8_t* h, uint32_t fileSize, CartInfo* ci) {
   return true;
 }
 
-// ---- carts.bin: [ "ACB1", u16 count, u16 0, count x 40 B records, u32 FNV-1a of all before ] ----
-#define CB_REC_SIZE 40
+// ---- carts.bin: [ "ACB2", u16 count, u16 0, count x 88 B records, u32 FNV-1a of all before ] ----
+// ("ACB1" files, 40 B records with 16 save bytes, are still accepted on load and rewritten as ACB2 on the next save)
+#define CB_REC_SIZE 88
+#define CB_REC1_SIZE 40
 #define CB_FILE_MAX (8 + CART_MAX * CB_REC_SIZE + 4)
+static uint8_t s_cbBuf[CB_FILE_MAX];   // shared load/save buffer (kept off the stack)
 static void cartRecEncode(const CartRec* r, uint8_t* o) {
   memcpy(o, &r->key, 4);
   memcpy(o + 4, &r->plays, 2);
   o[6] = 0; o[7] = 0;
   memcpy(o + 8, r->best, 16);
-  memcpy(o + 24, r->save, 16);
+  memcpy(o + 24, r->save, CART_SAVE);
 }
 static void cartRecDecode(const uint8_t* i, CartRec* r) {
   memcpy(&r->key, i, 4);
   memcpy(&r->plays, i + 4, 2);
   r->pad = 0;
   memcpy(r->best, i + 8, 16);
+  memcpy(r->save, i + 24, CART_SAVE);
+}
+static void cartRecDecode1(const uint8_t* i, CartRec* r) {   // ACB1 record: only 16 save bytes
+  memcpy(&r->key, i, 4);
+  memcpy(&r->plays, i + 4, 2);
+  r->pad = 0;
+  memcpy(r->best, i + 8, 16);
+  memset(r->save, 0, CART_SAVE);
   memcpy(r->save, i + 24, 16);
 }
 // Reads one candidate file; true when magic, size and checksum are all right.
@@ -28750,16 +28762,22 @@ static bool cartBinRead(const char* path) {
   if (!arcada.exists(path)) return false;
   File f = arcada.open(path, O_READ);
   if (!f) return false;
-  uint8_t buf[CB_FILE_MAX];
+  uint8_t* buf = s_cbBuf;
   uint32_t sz = (uint32_t)f.size();
   bool ok = sz >= 12 && sz <= CB_FILE_MAX && f.read(buf, sz) == (int)sz;
   f.close();
-  if (!ok || memcmp(buf, "ACB1", 4) != 0) return false;
+  if (!ok) return false;
+  bool v2 = memcmp(buf, "ACB2", 4) == 0;
+  if (!v2 && memcmp(buf, "ACB1", 4) != 0) return false;
+  const uint32_t rs = v2 ? CB_REC_SIZE : CB_REC1_SIZE;
   uint16_t n = cvLe16(buf + 4);
-  if (n > CART_MAX || sz != (uint32_t)(8 + n * CB_REC_SIZE + 4)) return false;
+  if (n > CART_MAX || sz != (uint32_t)(8 + n * rs + 4)) return false;
   if (cartFnv(buf, sz - 4, 2166136261UL) != cvLe32(buf + sz - 4)) return false;
   s_cbN = (uint8_t)n;
-  for (int i = 0; i < n; i++) cartRecDecode(buf + 8 + i * CB_REC_SIZE, &s_cbRec[i]);
+  for (int i = 0; i < n; i++) {
+    if (v2) cartRecDecode(buf + 8 + i * rs, &s_cbRec[i]);
+    else cartRecDecode1(buf + 8 + i * rs, &s_cbRec[i]);
+  }
   return true;
 }
 static void cartBinLoad() {
@@ -28792,8 +28810,8 @@ static bool cartWriteVerified(const char* path, const uint8_t* b, size_t n) {
 // A power cut leaves at least one complete copy (loading prefers carts.bin, falls back to carts.tmp).
 static void cartBinSave() {
   if (!bannerFsOk()) return;
-  uint8_t buf[CB_FILE_MAX];
-  memcpy(buf, "ACB1", 4);
+  uint8_t* buf = s_cbBuf;
+  memcpy(buf, "ACB2", 4);
   buf[4] = s_cbN; buf[5] = 0; buf[6] = 0; buf[7] = 0;
   for (int i = 0; i < s_cbN; i++) cartRecEncode(&s_cbRec[i], buf + 8 + i * CB_REC_SIZE);
   size_t n = 8 + (size_t)s_cbN * CB_REC_SIZE;
@@ -28992,7 +29010,7 @@ static void cartRelease() {
   if (!s_cv) return;
   if (s_cv->saveDirty && s_cartCur >= 0) {
     CartRec* r = cartRecMake(s_cartCur);
-    if (r) { memcpy(r->save, s_cv->save, 16); cartBinSave(); }
+    if (r) { memcpy(r->save, s_cv->save, CART_SAVE); cartBinSave(); }
   }
   extMemPut(s_cv);
   s_cv = NULL;
@@ -29380,8 +29398,8 @@ static void cartRun() {
       }
       case 114: cvPush(v, g_variant & 3); break;
       case 115: cvPush(v, (g_twoPlayerMode && s_cartCur >= 0 && (s_carts[s_cartCur].flags & 1)) ? g_twoPPlayerNum : 1); break;
-      case 116: a = cvPop(v); cvPush(v, v.save[a & 15]); break;
-      case 117: b = cvPop(v); a = cvPop(v); v.save[a & 15] = (uint8_t)b; v.saveDirty = 1; break;
+      case 116: a = cvPop(v); cvPush(v, v.save[a & (CART_SAVE - 1)]); break;
+      case 117: b = cvPop(v); a = cvPop(v); v.save[a & (CART_SAVE - 1)] = (uint8_t)b; v.saveDirty = 1; break;
       case 118: {
         int val = cvPop(v), cnt = cvPop(v), base = cvPop(v);
         if (cnt < 0 || base < 0 || base + cnt > (int)v.memWords) { v.err = "Memory out of range"; break; }
@@ -29458,7 +29476,7 @@ static void cartEnterPlaying() {
   CartVm& v = *s_cv;
   CartRec* r = cartRecMake(s_cartCur);
   if (r) {
-    memcpy(v.save, r->save, 16);
+    memcpy(v.save, r->save, CART_SAVE);
     if (!(g_twoPlayerMode && (s_carts[s_cartCur].flags & 1) && g_twoPPlayerNum == 2) && r->plays < 65535) r->plays++;
   }
   v.rng = gameSeed() | 1UL;
@@ -29483,7 +29501,7 @@ static void cartToOver() {
   }
   s_lastNewBest = better;
   s_lastNewBestGame = CART_BASE + s_cartCur;
-  if (r) memcpy(r->save, v.save, 16);
+  if (r) memcpy(r->save, v.save, CART_SAVE);
   v.saveDirty = 0;
   cartBinSave();
   cartRelease();

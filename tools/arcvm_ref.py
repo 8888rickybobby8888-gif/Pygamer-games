@@ -188,7 +188,7 @@ class VM:
         self.frame_no = 0
         self.tsz = 1
         self.pal = [PALETTE[1]] * 8
-        self.save = [0] * 16
+        self.save = [0] * 64
         self.save_dirty = False
         self.held = 0
         self.pressed = 0
@@ -543,9 +543,9 @@ class VM:
         elif op == 115:
             self.push(self.player_no)
         elif op == 116:
-            i = P(); self.push(self.save[i & 15])
+            i = P(); self.push(self.save[i & 63])
         elif op == 117:
-            v = P(); i = P(); self.save[i & 15] = v & 255; self.save_dirty = True
+            v = P(); i = P(); self.save[i & 63] = v & 255; self.save_dirty = True
         elif op == 118:
             v = P(); n = P(); base = P()
             if n < 0 or base < 0 or base + n > self.cart.mem_words: self.err('memfill range')

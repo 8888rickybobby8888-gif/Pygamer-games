@@ -51,7 +51,7 @@ HOW THE BLOCKS BEHAVE
   Lists and the grid: one list of 128 numbers and one 16x12 grid (cells outside read as -1) live in the
   VM's 1024-word memory; "draw grid tiles" draws cells as sprites (cell value = tile number of a sprite,
   see "tile number of").
-  Game blocks: win / lose (with your headline), add/set score, save slot (16 persistent bytes, 0..255).
+  Game blocks: win / lose (with your headline), add/set score, save slot (64 persistent bytes, slots 0..63, values 0..255).
   Start/Select are the device's pause menu keys; a cartridge cannot read them, so there are no blocks
   for them (Enter/Shift just pause the preview).
 

@@ -1065,7 +1065,7 @@ class VM {
     this.scoreV = 0; this.over = false; this.overHead = null;
     this.frameNo = 0; this.tsz = 1;
     this.pal = new Array(8).fill(PALETTE[1]);
-    this.save = new Array(16).fill(0);
+    this.save = new Array(64).fill(0);
     this.held = 0; this.pressed = 0; this.maxOps = 0; this.lastOps = 0;
     this.sounds = [];
     this.shakeMs = 0;
@@ -1321,8 +1321,8 @@ class VM {
     else if (op === 113) this.pushv(Math.max(-32768, Math.min(32767, this.best)));
     else if (op === 114) this.pushv(this.tier);
     else if (op === 115) this.pushv(this.playerNo);
-    else if (op === 116) { const i = P(); this.pushv(this.save[i & 15]); }
-    else if (op === 117) { const v = P(), i = P(); this.save[i & 15] = v & 255; }
+    else if (op === 116) { const i = P(); this.pushv(this.save[i & 63]); }
+    else if (op === 117) { const v = P(), i = P(); this.save[i & 63] = v & 255; }
     else if (op === 118) {
       const v = P(), n = P(), base = P();
       if (n < 0 || base < 0 || base + n > this.cart.memWords) this.err('memfill range');
@@ -1604,8 +1604,8 @@ def('g_setscore', 'game', 'stack', 'set score to %1', [N(0)], A => `score(${A[0]
 def('g_score', 'game', 'rep', 'score', [], () => 'getscore()');
 def('g_loselife', 'game', 'stack', 'lose a life (game over at 0)', [], () =>
   'v_lives -= 1;\nsfx(3);\nif (v_lives <= 0) { gameover("GAME OVER"); }');
-def('g_save', 'game', 'stack', 'save slot %1 = %2 (0-255)', [N(0), N(0)], A => `saveset(${A[0]}, ${A[1]});`);
-def('g_saved', 'game', 'rep', 'saved value in slot %1', [N(0)], A => `saveget(${A[0]})`);
+def('g_save', 'game', 'stack', 'save slot %1 (0-63) = %2 (0-255)', [N(0), N(0)], A => `saveset(${A[0]}, ${A[1]});`);
+def('g_saved', 'game', 'rep', 'saved value in slot %1 (0-63)', [N(0)], A => `saveget(${A[0]})`);
 
 
 // ---------------------------------------------------------------------------
