@@ -83,7 +83,7 @@ struct ErrInfo { uint16_t code; const char *msg; const char *hint; };   // msg: 
 struct ErrRec { uint32_t sec; uint16_t code; uint8_t prev; uint8_t unseen; };
 
 // --- Expansion cartridge types: declared up here for the Arduino prototype-hoisting reason above ---
-#define CART_MAX 16
+#define CART_MAX 32
 #define CV_STACK 64
 #define CV_LOCALS 128
 #define CV_CALLS 12

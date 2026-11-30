@@ -19,7 +19,7 @@ INSTALL
   3. powershell -ExecutionPolicy Bypass -File install_assets.ps1 -Carts -CleanCarts     (add -Drive E: if needed;
      -CleanCarts removes retired/old carts from the drive and prints each file it removes)
   4. Eject the drive in Windows, THEN press B on the PyGamer (it reboots and scans /carts).
-  Up to 16 cartridges are listed (sorted by name). File names must be under 20 characters, *.arc.
+  Up to 32 cartridges are listed (sorted by name). File names must be under 20 characters, *.arc.
   Diagnostics (Settings > Diagnostics, page 3) shows how many carts were found and how many were skipped.
   Scores, play counts and 16 save bytes per cart live in /arcadia/carts.bin (checksummed, written
   atomically). Deleting a cart file keeps its record; deleting carts.bin resets all cart scores.
@@ -119,7 +119,7 @@ THE CARTRIDGES (the expansion list)
   TURBO RACER   beat the clock                     SKY RUNNER    run and jump
   SNAKE PLUS    snake with powers                  ZAP ZAP       whack and dodge
   (the last eleven are the formerly retired carts)
-  The firmware lists at most 16 carts, sorted by name, so with 22 sources only 16 show up on the board. Keep each cart under about 4.5 KB.
+  The firmware lists at most 32 carts, sorted by name. Keep each cart under about 4.5 KB.
 
 NAMES
   make_carts.py does not check cart names against the built-in games: a cart may share a name or genre with one.

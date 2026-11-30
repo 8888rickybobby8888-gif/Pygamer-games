@@ -9,7 +9,7 @@ A multi-game collection for the [Adafruit PyGamer](https://www.adafruit.com/prod
 - **Game picker** with icons, favourites, recents, category filters, a screensaver and a random-game shortcut.
 - **Settings**: display, sound, tilt controls, diagnostics, a USB drive mode, and save and reset options.
 - **Expansion content from the USB drive**:
-  - `.arc` cartridges (22 sources included; the firmware lists at most 16 at a time) that run on a built-in bytecode VM
+  - `.arc` cartridges (22 sources included; the firmware lists up to 32) that run on a built-in bytecode VM
   - level packs
   - art banners
   - the Portal level file
@@ -45,6 +45,10 @@ Double-tap reset if the board doesn't show up in `arduino-cli board list`.
 ## Making your own games
 
 [`docs/HOW_TO_CODE_GAMES.md`](docs/HOW_TO_CODE_GAMES.md) explains the three ways to add a game: the no-code Game Maker, ARCL cartridges and built-in C++ games.
+
+## Progression build
+
+`progression/` is a separate copy of the firmware that offers only the built-in games listed in `kLiteKeep` (Portal and Portal Quest by default) plus every cartridge in `/carts`. The full 64-game build in the repo root is unchanged. Open `progression/progression.ino` in the Arduino IDE and build it exactly like the main sketch. To change which built-in games show, edit `kLiteKeep` (indices into `kGameNames`). Mix and Challenges are disabled in that build. Fixes made to `PyGamerPortal.ino` are not copied across automatically.
 
 ## Repository layout
 
