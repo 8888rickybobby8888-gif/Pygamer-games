@@ -48,7 +48,7 @@ Double-tap reset if the board doesn't show up in `arduino-cli board list`.
 
 ## Progression build
 
-`progression/` is a separate copy of the firmware that offers only the built-in games listed in `kLiteKeep` (Portal and Portal Quest by default) plus every cartridge in `/carts`. The full 64-game build in the repo root is unchanged. Open `progression/progression.ino` in the Arduino IDE and build it exactly like the main sketch. To change which built-in games show, edit `kLiteKeep` (indices into `kGameNames`). Mix and Challenges are disabled in that build. Fixes made to `PyGamerPortal.ino` are not copied across automatically.
+`progression/` is a separate copy of the firmware that offers only the built-in games listed in `kLiteKeep` (none by default, so only cartridges show) plus every cartridge in `/carts`. The full 64-game build in the repo root is unchanged. Open `progression/progression.ino` in the Arduino IDE and build it exactly like the main sketch. To change which built-in games show, edit `kLiteKeep` (indices into `kGameNames`; for example `{0, 56, 255}` keeps Portal and Portal Quest, and `255` is just a placeholder). Mix and Challenges are disabled in that build. Fixes made to `PyGamerPortal.ino` are not copied across automatically.
 
 ## Repository layout
 

@@ -1,5 +1,5 @@
 // ARCADIA PROGRESSION BUILD: a copy of PyGamerPortal.ino (the full 64-game build, left untouched in the
-// repo root) that offers only the built-in games listed in kLiteKeep below, plus every cartridge in /carts.
+// repo root) that offers only the built-in games listed in kLiteKeep below (none by default), plus every cartridge in /carts.
 // Edit kLiteKeep to change which built-in games show. Mix and Challenges are switched off (they launch
 // arbitrary built-in games). Everything else, including saves, is the same code.
 //
@@ -5233,7 +5233,13 @@ static bool s_favDirty = false;
 static unsigned long s_favSaveAt = 0;
 
 // Progression build: the only built-in games the picker offers (indices into kGameNames).
-static const uint8_t kLiteKeep[] = {0 /*PORTAL*/, 56 /*PORTAL QUEST*/};
+// 255 is a placeholder (an empty array is not allowed); add indices before it, e.g. {0, 56, 255} = PORTAL, PORTAL QUEST.
+static const uint8_t kLiteKeep[] = {255};
+static int liteCount() {
+  int n = 0;
+  for (unsigned i = 0; i < sizeof(kLiteKeep); i++) if (kLiteKeep[i] != 255) n++;
+  return n;
+}
 static bool gameVisible(int g) {
   if (g >= NUM_GAMES) return true;   // cartridges
   for (unsigned i = 0; i < sizeof(kLiteKeep); i++) if (kLiteKeep[i] == g) return true;
@@ -6792,7 +6798,7 @@ static void drawCreditsScreen() {
   // Leading '!' = orange heading, '*' = highlighted line, otherwise plain text.
   char l_games[28], l_ach[28], l_tro[28];
   snprintf(l_tro, sizeof(l_tro), "*%d trophies", NUM_TROPHIES);
-  snprintf(l_games, sizeof(l_games), "*%d games", (int)sizeof(kLiteKeep));
+  snprintf(l_games, sizeof(l_games), "*%d games", liteCount());
   snprintf(l_ach, sizeof(l_ach), "*%d achievements", NUM_ACH);
   const char* lines[] = {
     "!ARCADIA", "for the Adafruit PyGamer", "", "!Built with", "*Claude Code", "",
@@ -6896,7 +6902,7 @@ static void drawAttract() {
   ptc(lc, (int)s_atX, (int)s_atY, "ARCADIA");
   canvas->setTextSize(1);
   char sub[24];
-  snprintf(sub, sizeof(sub), "%d games", (int)sizeof(kLiteKeep));
+  snprintf(sub, sizeof(sub), "%d games", liteCount());
   ptc(COL_TEXT, (int)s_atX + (W - (int)strlen(sub) * 6) / 2, (int)s_atY + H + 3, sub);
   drawPulsingText(34, 118, "Press any button", COL_TEXT, 1400);
   blitScreen();
