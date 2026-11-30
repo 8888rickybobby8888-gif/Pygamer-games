@@ -1,0 +1,209 @@
+// SHOP TYCOON : grow a chain of shops. Buy levels, add marketing, then FRANCHISE to start again
+// with a permanent bonus and new shops. Prices rise with every star. Progress is saved (64 bytes):
+// leave from the pause menu any time.
+//   save: 0-3 money (lo, hi as 2 x u16) | 4-7 shop levels (4 bits each) | 8 stars | 9 marketing | 10-11 lifetime
+@name "SHOP TYCOON"
+@blurb "Strategy: build empire"
+@author "Arcadia"
+@version 1
+@color yellow
+@tiers "NORMAL" "EASY" "HARD" "EXTREME"
+@help "UP/DOWN: pick  A: buy" "B: work (earn coins)" "FRANCHISE: reset, +15%"
+@icon "..####.."
+      ".#.##.#."
+      ".######."
+      "..####.."
+      "...##..."
+      "..####.."
+      ".######."
+      "........"
+@sprite star ".#....#."
+             "..#..#.."
+             "#.####.#"
+             ".######."
+             "..####.."
+             ".######."
+             ".#.##.#."
+             "#..##..#"
+
+const NB = 8;
+const MAXL = 8;
+array lv[8];
+array cost0[8] = {5, 20, 60, 150, 300, 500, 750, 1000};
+array inc0[8] = {1, 3, 8, 20, 45, 90, 170, 300};
+array need[8] = {0, 0, 1, 1, 2, 3, 4, 5};      // stars needed to unlock each shop
+array gr[9] = {1, 2, 3, 5, 8, 12, 18, 27, 40};  // price growth per level
+
+var mh, ml, stars, mkt, sel, inc, tick, flash, msg, msgT, life, tapT, ch, cl;
+
+func shopName(k) {
+  if (k == 0) return "LEMON STAND";
+  if (k == 1) return "CAFE";
+  if (k == 2) return "DINER";
+  if (k == 3) return "BAKERY";
+  if (k == 4) return "HOTEL";
+  if (k == 5) return "CINEMA";
+  if (k == 6) return "MALL";
+  return "TOWER";
+}
+
+// price of base amount b (<= 27000) times the star scale, left in ch (x10000) and cl (0..9999)
+func scaled(b) {
+  var m = 1 + 2 * stars;
+  var t = (b / 100) * m;
+  ch = t / 100;
+  cl = (t % 100) * 100 + (b % 100) * m;
+  if (cl >= 10000) { cl -= 10000; ch++; }
+}
+
+func shopPrice(k) { scaled(cost0[k] * gr[lv[k]]); }
+func mktPrice() { scaled(400 * (mkt + 1)); }
+func fraPrice() { scaled(20000); }
+func canPay() { return mh > ch || (mh == ch && ml >= cl); }
+func pay() {
+  ml -= cl; mh -= ch;
+  if (ml < 0) { ml += 10000; mh--; }
+}
+func earn(n) {
+  ml += n;
+  while (ml >= 10000) { ml -= 10000; mh++; }
+  if (mh > 9999) { mh = 9999; ml = 9999; }
+  life = min(30000, life + n / 16 + 1);
+}
+
+func unlocked(k) { return stars >= need[k]; }
+func totalLv() {
+  var s = 0;
+  for (var k = 0; k < NB; k++) s += lv[k];
+  return s;
+}
+func needLv() { return min(12 + 5 * stars, 60); }
+
+func calcInc() {
+  var s = 0;
+  for (var k = 0; k < NB; k++) if (unlocked(k)) s += lv[k] * inc0[k];
+  var m = fmul(s, 256 + 38 * stars);   // +15% per star
+  m = fmul(m, 256 + 26 * mkt);         // +10% per marketing level
+  inc = min(m, 30000);
+}
+
+func load() {
+  ml = saveget(0) + saveget(1) * 256;
+  mh = saveget(2) + saveget(3) * 256;
+  if (ml < 0 || ml > 9999) ml = 0;
+  if (mh < 0 || mh > 9999) mh = 0;
+  for (var k = 0; k < NB; k++) {
+    var b = saveget(4 + k / 2);
+    lv[k] = (k & 1) ? b >> 4 : b & 15;
+    if (lv[k] > MAXL) lv[k] = MAXL;
+  }
+  stars = min(saveget(8), 12);
+  mkt = min(saveget(9), 5);
+  life = saveget(10) + saveget(11) * 256;
+  if (life < 0) life = 0;
+}
+
+func store() {
+  saveset(0, ml & 255); saveset(1, (ml >> 8) & 255);
+  saveset(2, mh & 255); saveset(3, (mh >> 8) & 255);
+  for (var j = 0; j < 4; j++) saveset(4 + j, lv[j * 2] | (lv[j * 2 + 1] << 4));
+  saveset(8, stars); saveset(9, mkt);
+  saveset(10, life & 255); saveset(11, (life >> 8) & 255);
+}
+
+func say(m) { msg = m; msgT = 60; }
+
+func init() {
+  load();
+  sel = 0; tick = 0; flash = 0; msg = ""; msgT = 0; tapT = 0;
+  calcInc();
+}
+
+func buy() {
+  if (sel < NB) {
+    if (!unlocked(sel)) { say("LOCKED: FRANCHISE"); sfx(6); return; }
+    if (lv[sel] >= MAXL) { say("MAX LEVEL"); sfx(6); return; }
+    shopPrice(sel);
+    if (!canPay()) { say("NOT ENOUGH COINS"); sfx(6); return; }
+    pay(); lv[sel]++;
+    sfx(4); flash = 6;
+  } else if (sel == NB) {
+    if (mkt >= 5) { say("MARKETING MAXED"); sfx(6); return; }
+    mktPrice();
+    if (!canPay()) { say("NOT ENOUGH COINS"); sfx(6); return; }
+    pay(); mkt++; sfx(1); flash = 6;
+  } else {
+    if (stars >= 12) { say("EMPIRE COMPLETE"); return; }
+    fraPrice();
+    if (!canPay() || mkt < 3 || totalLv() < needLv()) { say("NEED MORE LEVELS"); sfx(6); return; }
+    stars++;
+    mh = 0; ml = 0; mkt = 0;
+    for (var k = 0; k < NB; k++) lv[k] = 0;
+    sfx(2); burst(80, 60, 24, YELLOW); shake(300, 2);
+    say("FRANCHISE! STAR +1");
+    if (stars >= 12) { addscore(life + stars * 1000); calcInc(); store(); gameover("EMPIRE COMPLETE"); }
+  }
+  calcInc();
+  store();
+}
+
+// money as a short number: plain below 10000, K below 30M, then M
+func showMoney(x, y, c, h, l) {
+  if (h == 0) { num(x, y, c, l); return; }
+  if (h < 3000) { num(x, y, c, h * 10 + l / 1000); text(x + 30, y, c, "K"); return; }
+  num(x, y, c, h / 100); text(x + 30, y, c, "M");
+}
+
+func frame() {
+  tick++;
+  if (tick >= 30) { tick = 0; earn(inc); }
+  if (btnp(DOWN)) { sel = (sel + 1) % (NB + 2); sfx(0); }
+  if (btnp(UP)) { sel = (sel + NB + 1) % (NB + 2); sfx(0); }
+  if (btnp(A)) buy();
+  if (btnp(B)) { earn(1 + inc / 15 + stars); sfx(0); tapT = 4; }
+  if (flash) flash--;
+  if (tapT) tapT--;
+  if (msgT) msgT--;
+
+  cls(BLACK);
+  text(2, 2, GRAY, "COINS");
+  showMoney(40, 2, YELLOW, mh, ml);
+  text(86, 2, GRAY, "+");
+  showMoney(94, 2, LIME, 0, inc);
+  text(130, 2, GRAY, "/s");
+  for (var s = 0; s < stars; s++) spr(2 + s * 9, 12, star, YELLOW);
+  if (stars == 0) text(2, 13, DKGRAY, "NO STARS YET");
+  for (var k = 0; k < NB; k++) {
+    var y = 24 + k * 9;
+    var c = (k == sel) ? WHITE : GRAY;
+    if (k == sel) rect(0, y - 1, SW, 9, NAVY);
+    if (!unlocked(k)) {
+      text(4, y, DKGRAY, "?????");
+      text(70, y, DKGRAY, "STAR");
+      num(100, y, DKGRAY, need[k]);
+    } else {
+      text(4, y, c, shopName(k));
+      for (var l = 0; l < MAXL; l++) rect(76 + l * 4, y + 1, 3, 5, l < lv[k] ? LIME : DKGRAY);
+      if (lv[k] < MAXL) {
+        shopPrice(k);
+        showMoney(112, y, canPay() ? YELLOW : RED, ch, cl);
+      } else text(112, y, LIME, "MAX");
+    }
+  }
+  var y = 24 + NB * 9;
+  if (sel == NB) rect(0, y - 1, SW, 9, NAVY);
+  text(4, y, sel == NB ? WHITE : GRAY, "MARKETING");
+  for (var l = 0; l < 5; l++) rect(76 + l * 4, y + 1, 3, 5, l < mkt ? CYAN : DKGRAY);
+  if (mkt < 5) { mktPrice(); showMoney(112, y, canPay() ? YELLOW : RED, ch, cl); }
+  else text(112, y, CYAN, "MAX");
+  y += 9;
+  if (sel == NB + 1) rect(0, y - 1, SW, 9, NAVY);
+  text(4, y, sel == NB + 1 ? WHITE : ORANGE, "FRANCHISE");
+  fraPrice();
+  showMoney(112, y, (canPay() && mkt >= 3 && totalLv() >= needLv()) ? LIME : RED, ch, cl);
+  text(76, y, DKGRAY, "LV");
+  num(88, y, totalLv() >= needLv() ? LIME : DKGRAY, needLv());
+  if (msgT) { rect(0, 118, SW, 10, BLACK); ctext(119, ORANGE, msg); }
+  if (tapT) rect(150, 2, 6, 6, YELLOW);
+  if (flash) rect(0, 0, 2, SH, LIME);
+}

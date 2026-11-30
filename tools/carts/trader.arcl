@@ -1,0 +1,276 @@
+// STAR TRADER : buy low, sell high across eight planets. Save up for bigger ships, haggle better and
+// reach new ports as your rank grows. Progress is saved (64 bytes): leave from the pause menu any time.
+//   save: 0-3 credits (lo,hi) | 4 planet | 5 ship | 6 haggle | 7-8 day | 9 fuel | 10-14 hold | 15-16 lifetime
+@name "STAR TRADER"
+@blurb "Strategy: trade routes"
+@author "Arcadia"
+@version 1
+@color cyan
+@tiers "NORMAL" "EASY" "HARD" "EXTREME"
+@help "UP/DOWN pick, A buy max" "LEFT sell, RIGHT buy 1" "B: trade, fly, ship"
+@icon "...##..."
+      "..####.."
+      ".######."
+      ".##..##."
+      ".######."
+      "..####.."
+      ".#.##.#."
+      "#..##..#"
+
+const NG = 5;
+const NP = 8;
+array hold[5];
+array base[5] = {20, 35, 80, 120, 200};
+array cap[5] = {10, 20, 35, 55, 80};
+array tank[5] = {20, 30, 45, 60, 90};
+array shipH[5] = {0, 0, 1, 12, 60};            // ship price, hi part (x10000)
+array shipL[5] = {0, 2500, 5000, 0, 0};        // and lo part
+array rankAt[8] = {0, 30, 90, 200, 400, 700, 1100, 1700};
+array pr[5];
+
+var ch, cl, mh, ml, loc, ship, hag, day, fuel, life, scr, sel, msg, msgT, rank, nunl, flashT;
+
+func goodName(g) {
+  if (g == 0) return "ORE";
+  if (g == 1) return "FOOD";
+  if (g == 2) return "TECH";
+  if (g == 3) return "MEDS";
+  return "GEMS";
+}
+func planetName(p) {
+  if (p == 0) return "TERRA";
+  if (p == 1) return "MARS BASE";
+  if (p == 2) return "CERES";
+  if (p == 3) return "EUROPA";
+  if (p == 4) return "TITAN";
+  if (p == 5) return "PLUTO";
+  if (p == 6) return "KEPLER";
+  return "VEGA";
+}
+func shipName(s) {
+  if (s == 0) return "SCOUT";
+  if (s == 1) return "COURIER";
+  if (s == 2) return "FREIGHTER";
+  if (s == 3) return "HAULER";
+  return "FLAGSHIP";
+}
+func cheapOf(p) { return p % 5; }
+func dearOf(p) { var d = (p * 2 + 1) % 5; if (d == cheapOf(p)) d = (d + 1) % 5; return d; }
+
+func holdN() {
+  var n = 0;
+  for (var g = 0; g < NG; g++) n += hold[g];
+  return n;
+}
+func dist(a, b) { var d = abs(a - b); return min(d, NP - d); }
+
+func calcRank() {
+  rank = 0;
+  for (var r = 1; r < 8; r++) if (life >= rankAt[r]) rank = r;
+  nunl = min(4 + rank, NP);
+}
+
+func rollPrices() {
+  for (var g = 0; g < NG; g++) {
+    var m = 100;
+    if (cheapOf(loc) == g) m = 55;
+    if (dearOf(loc) == g) m = 150;
+    pr[g] = max(2, base[g] * (m + rnd(21) - 10) / 100);
+  }
+}
+
+func load() {
+  ml = saveget(0) + saveget(1) * 256;
+  mh = saveget(2) + saveget(3) * 256;
+  if (ml < 0 || ml > 9999) ml = 0;
+  if (mh < 0 || mh > 9999) mh = 0;
+  loc = min(saveget(4), NP - 1);
+  ship = min(saveget(5), 4);
+  hag = min(saveget(6), 5);
+  day = saveget(7) + saveget(8) * 256;
+  fuel = min(saveget(9), tank[ship]);
+  for (var g = 0; g < NG; g++) hold[g] = saveget(10 + g);
+  life = saveget(15) + saveget(16) * 256;
+  if (life < 0) life = 0;
+  if (holdN() > cap[ship]) for (var g = 0; g < NG; g++) hold[g] = 0;
+}
+func store() {
+  saveset(0, ml & 255); saveset(1, (ml >> 8) & 255);
+  saveset(2, mh & 255); saveset(3, (mh >> 8) & 255);
+  saveset(4, loc); saveset(5, ship); saveset(6, hag);
+  saveset(7, day & 255); saveset(8, (day >> 8) & 255);
+  saveset(9, fuel);
+  for (var g = 0; g < NG; g++) saveset(10 + g, hold[g]);
+  saveset(15, life & 255); saveset(16, (life >> 8) & 255);
+}
+
+func init() {
+  load();
+  if (mh == 0 && ml == 0 && day == 0 && holdN() == 0 && life == 0) { ml = 300; fuel = tank[ship]; }
+  calcRank();
+  sel = 0; scr = 0; msg = ""; msgT = 0; flashT = 0;
+  rollPrices();
+}
+
+func say(m) { msg = m; msgT = 60; }
+func canPay() { return mh > ch || (mh == ch && ml >= cl); }
+func pay() { ml -= cl; mh -= ch; if (ml < 0) { ml += 10000; mh--; } }
+func earn(n) {
+  ml += n;
+  while (ml >= 10000) { ml -= 10000; mh++; }
+  if (mh > 9999) { mh = 9999; ml = 9999; }
+}
+func setCost(n) { ch = 0; cl = n; while (cl >= 10000) { cl -= 10000; ch++; } }
+
+func buyGood(g, n) {
+  var room = cap[ship] - holdN();
+  var k = min(n, room);
+  if (k > 0) { setCost(pr[g]); }
+  while (k > 0) {
+    setCost(pr[g] * k);
+    if (canPay()) break;
+    k--;
+  }
+  if (k <= 0) { say(room <= 0 ? "HOLD FULL" : "NOT ENOUGH CREDITS"); sfx(6); return; }
+  pay(); hold[g] += k; sfx(1);
+}
+func sellGood(g, n) {
+  var k = min(n, hold[g]);
+  if (k <= 0) { say("NOTHING TO SELL"); sfx(6); return; }
+  var v = pr[g] * (95 + hag * 3) / 100 * k;
+  earn(v); hold[g] -= k; sfx(4);
+  var gain = pr[g] * k / 40;
+  life = min(30000, life + gain + 1);
+  var r0 = rank; calcRank();
+  if (rank > r0) { say("RANK UP: NEW PORT!"); sfx(2); burst(80, 50, 20, CYAN); }
+}
+
+func fly(p) {
+  var d = dist(loc, p);
+  var f = d * 2;
+  if (f > fuel) { say("NOT ENOUGH FUEL"); sfx(6); return; }
+  fuel -= f; day += d; loc = p;
+  rollPrices();
+  if (rnd(100) < 12 && holdN() > 0 && ship < 4) {          // pirates take some cargo
+    var g = rnd(NG);
+    var loss = hold[g] / 2;
+    if (loss > 0) { hold[g] -= loss; say("PIRATES TOOK CARGO!"); shake(250, 3); sfx(3); }
+  }
+  scr = 0; sel = 0;
+  sfx(7);
+}
+
+func refuel() {
+  var need = tank[ship] - fuel;
+  var k = need;
+  while (k > 0) { setCost(k * 2); if (canPay()) break; k--; }
+  if (k <= 0) { say(need <= 0 ? "TANK FULL" : "NO CREDITS"); sfx(6); return; }
+  pay(); fuel += k; sfx(1);
+}
+
+func upgrade() {
+  if (sel == 0) { refuel(); return; }
+  if (sel == 1) {
+    if (hag >= 5) { say("MAX HAGGLE"); sfx(6); return; }
+    setCost(400 * (hag + 1));
+    if (!canPay()) { say("NOT ENOUGH CREDITS"); sfx(6); return; }
+    pay(); hag++; sfx(2);
+    return;
+  }
+  var s = sel - 1;
+  if (s <= ship) { say("OWNED OR WORSE"); sfx(6); return; }
+  if (s != ship + 1) { say("BUY THE NEXT SHIP"); sfx(6); return; }
+  ch = shipH[s]; cl = shipL[s];
+  if (!canPay()) { say("NOT ENOUGH CREDITS"); sfx(6); return; }
+  pay(); ship = s; fuel = tank[ship]; sfx(2); burst(80, 60, 24, YELLOW);
+  if (ship >= 4) { addscore(life); store(); gameover("FLAGSHIP COMMANDER"); }
+}
+
+func showMoney(x, y, c, h, l) {
+  if (h == 0) { num(x, y, c, l); return; }
+  if (h < 3000) { num(x, y, c, h * 10 + l / 1000); text(x + 30, y, c, "K"); return; }
+  num(x, y, c, h / 100); text(x + 30, y, c, "M");
+}
+
+func header() {
+  text(2, 2, CYAN, planetName(loc));
+  showMoney(70, 2, YELLOW, mh, ml);
+  text(110, 2, GRAY, "FUEL");
+  num(136, 2, fuel < 6 ? RED : LIME, fuel);
+  text(2, 11, GRAY, shipName(ship));
+  text(70, 11, GRAY, "HOLD");
+  num(96, 11, WHITE, holdN());
+  text(108, 11, GRAY, "/");
+  num(114, 11, WHITE, cap[ship]);
+  text(134, 11, DKGRAY, "R");
+  num(142, 11, DKGRAY, rank);
+}
+
+func frame() {
+  // emergency aid so the game cannot dead-end
+  if (mh == 0 && ml < 20 && holdN() == 0 && fuel < 4) { ml += 80; fuel = min(tank[ship], fuel + 10); say("RELIEF FUNDS 80"); }
+  if (btnp(B)) { scr = (scr + 1) % 3; sel = 0; sfx(0); }
+  var rows = scr == 0 ? NG : (scr == 1 ? nunl : 7);
+  if (btnp(DOWN)) { sel = (sel + 1) % rows; sfx(0); }
+  if (btnp(UP)) { sel = (sel + rows - 1) % rows; sfx(0); }
+  if (scr == 0) {
+    if (btnp(RIGHT)) buyGood(sel, 1);
+    if (btnp(LEFT)) sellGood(sel, 1);
+    if (btnp(A)) buyGood(sel, 99);
+    if (btn(LEFT) && btn(A) && frames() % 3 == 0) sellGood(sel, 99);
+  } else if (scr == 1) {
+    if (btnp(A)) { if (sel == loc) say("YOU ARE HERE"); else fly(sel); }
+  } else if (btnp(A)) upgrade();
+  store();
+  if (msgT) msgT--;
+
+  cls(BLACK);
+  header();
+  rect(0, 20, SW, 1, NAVY);
+  if (scr == 0) {
+    text(2, 23, DKGRAY, "GOOD    PRICE  HOLD  SELL");
+    for (var g = 0; g < NG; g++) {
+      var y = 34 + g * 11;
+      if (g == sel) rect(0, y - 2, SW, 11, NAVY);
+      text(4, y, g == sel ? WHITE : GRAY, goodName(g));
+      var c = WHITE;
+      if (cheapOf(loc) == g) c = LIME;
+      if (dearOf(loc) == g) c = ORANGE;
+      num(44, y, c, pr[g]);
+      num(88, y, hold[g] ? YELLOW : DKGRAY, hold[g]);
+      num(122, y, DKGRAY, pr[g] * (95 + hag * 3) / 100);
+    }
+    text(2, 92, DKGRAY, "GREEN = CHEAP HERE");
+    text(2, 101, DKGRAY, "ORANGE = SELLS HIGH HERE");
+    text(2, 110, DKGRAY, "B: FLY   A: BUY MAX");
+  } else if (scr == 1) {
+    text(2, 23, DKGRAY, "DEST       FUEL  CHEAP  DEAR");
+    for (var p = 0; p < nunl; p++) {
+      var y = 34 + p * 10;
+      if (p == sel) rect(0, y - 2, SW, 10, NAVY);
+      text(4, y, p == loc ? DKGRAY : (p == sel ? WHITE : GRAY), planetName(p));
+      num(70, y, dist(loc, p) * 2 > fuel ? RED : LIME, dist(loc, p) * 2);
+      text(92, y, LIME, goodName(cheapOf(p)));
+      text(124, y, ORANGE, goodName(dearOf(p)));
+    }
+  } else {
+    text(2, 23, DKGRAY, "SHIPYARD  (A: BUY)");
+    var y = 34;
+    if (sel == 0) rect(0, y - 2, SW, 10, NAVY);
+    text(4, y, sel == 0 ? WHITE : GRAY, "REFUEL");
+    num(110, y, GRAY, tank[ship] - fuel);
+    y += 10;
+    if (sel == 1) rect(0, y - 2, SW, 10, NAVY);
+    text(4, y, sel == 1 ? WHITE : GRAY, "HAGGLE");
+    for (var l = 0; l < 5; l++) rect(60 + l * 5, y + 1, 4, 5, l < hag ? CYAN : DKGRAY);
+    if (hag < 5) num(100, y, GRAY, 400 * (hag + 1));
+    for (var s = 1; s < 5; s++) {
+      y += 10;
+      if (sel == s + 1) rect(0, y - 2, SW, 10, NAVY);
+      text(4, y, s <= ship ? LIME : (sel == s + 1 ? WHITE : GRAY), shipName(s));
+      if (s > ship) { showMoney(88, y, s == ship + 1 ? YELLOW : DKGRAY, shipH[s], shipL[s]); }
+      else text(88, y, LIME, "OWNED");
+    }
+  }
+  if (msgT) { rect(0, 118, SW, 10, BLACK); ctext(119, ORANGE, msg); }
+}

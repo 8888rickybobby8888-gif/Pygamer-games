@@ -1,0 +1,446 @@
+// DELVER : a roguelite. Delve the dungeon for coins, then spend it in town on permanent upgrades. Boss
+// every 5th floor unlocks a deeper starting point and drops a token for relics. Progress is saved (64 bytes).
+//   save: 0-1 coins | 2 weapon | 3 armor | 4 vitality | 5 potions | 6 boss tier | 7-8 xp | 9 tokens | 10 relics
+//         11 deepest floor | 12-13 lifetime kills
+@name "DELVER"
+@blurb "Quest: delve & upgrade"
+@author "Arcadia"
+@version 1
+@color orange
+@tiers "NORMAL" "EASY" "HARD" "EXTREME"
+@help "Town: pick, A to buy" "Walk into foes to hit" "B potion, A+B leave"
+@icon "########"
+      "#..##..#"
+      "#.####.#"
+      "#..##..#"
+      "#.#..#.#"
+      "#......#"
+      "#.#..#.#"
+      "########"
+@sprite wall   "########"
+               "#.######"
+               "########"
+               "####.###"
+               "########"
+               "##.#####"
+               "########"
+               "######.#"
+@sprite floor  "........"
+               "........"
+               "...#...."
+               "........"
+               "........"
+               "......#."
+               "........"
+               "........"
+@sprite stairs "########"
+               "#......#"
+               "#.####.#"
+               "#.#..#.#"
+               "#.####.#"
+               "#......#"
+               "#..##..#"
+               "########"
+@sprite potion "...##..."
+               "...##..."
+               "..####.."
+               ".######."
+               ".######."
+               ".######."
+               "..####.."
+               "........"
+@sprite gold   "........"
+               "..####.."
+               ".######."
+               ".##..##."
+               ".##..##."
+               ".######."
+               "..####.."
+               "........"
+@sprite hero   "..####.."
+               ".#.##.#."
+               "..####.."
+               "...##..."
+               ".######."
+               "#.####.#"
+               "..#..#.."
+               ".##..##."
+@sprite bat    "#......#"
+               "##....##"
+               "########"
+               ".######."
+               "..#..#.."
+               "...##..."
+               "........"
+               "........"
+@sprite slime  "........"
+               "..####.."
+               ".######."
+               "##.##.##"
+               "########"
+               "########"
+               ".######."
+               "........"
+@sprite skel   "..####.."
+               ".#.##.#."
+               "..####.."
+               "...##..."
+               ".######."
+               "...##..."
+               "..#..#.."
+               ".##..##."
+
+const W = 20;
+const H = 12;
+const NE = 10;
+array map[240];
+array ex[10];
+array ey[10];
+array ehp[10];
+array et[10];                // 0 none, 1 bat, 2 slime, 3 skeleton, 4 boss
+array rx[8];
+array ry[8];
+array rw[8];
+array rh[8];
+
+// persistent
+var coins, wpn, arm, vit, pots, bossT, xp, tokens, relics, deepest, kills;
+// run
+var mode, sel, startD, px, py, hp, maxhp, depth, loot, rooms, repT, flash, msgT, msgK, hurtT, sx0, sy0, lvl, dmgBonus, carry, bossAlive;
+
+func calcLvl() {
+  lvl = 1;
+  while (lvl < 20 && xp >= lvl * 25) lvl++;
+}
+
+func load() {
+  coins = saveget(0) + saveget(1) * 256;
+  wpn = min(saveget(2), 10); arm = min(saveget(3), 10); vit = min(saveget(4), 10);
+  pots = min(saveget(5), 6); bossT = min(saveget(6), 6);
+  xp = saveget(7) + saveget(8) * 256;
+  tokens = min(saveget(9), 20); relics = saveget(10) & 7;
+  deepest = min(saveget(11), 30);
+  kills = saveget(12) + saveget(13) * 256;
+  if (coins < 0 || coins > 32000) coins = 0;
+  if (xp < 0) xp = 0;
+  if (kills < 0) kills = 0;
+}
+
+func store() {
+  coins = min(coins, 32000);
+  saveset(0, coins & 255); saveset(1, (coins >> 8) & 255);
+  saveset(2, wpn); saveset(3, arm); saveset(4, vit); saveset(5, pots); saveset(6, bossT);
+  saveset(7, xp & 255); saveset(8, (xp >> 8) & 255);
+  saveset(9, tokens); saveset(10, relics); saveset(11, deepest);
+  saveset(12, kills & 255); saveset(13, (kills >> 8) & 255);
+}
+
+func init() {
+  load();
+  calcLvl();
+  setpal(1, rgb(95, 95, 120));
+  setpal(2, DKGRAY);
+  setpal(3, YELLOW);
+  setpal(4, PINK);
+  setpal(5, CYAN);
+  mode = 0; sel = 0; startD = 1; msgT = 0; flash = 0; hurtT = 0; loot = 0; bossAlive = 0;
+}
+
+func maxHpNow() { return 10 + vit * 3 + lvl + ((relics & 2) ? 5 : 0); }
+func potCap() { return 3 + ((relics & 4) ? 2 : 0); }
+func upCost(k, l) { return (k == 2 ? 25 : 30) * (l + 1) * (l + 1); }
+func relicCost(r) { return r + 1; }
+
+// ---------------------------------------------------------------- town
+func townFrame() {
+  if (btnp(DOWN)) { sel = (sel + 1) % 6; sfx(0); }
+  if (btnp(UP)) { sel = (sel + 5) % 6; sfx(0); }
+  if (sel == 0) {
+    if (btnp(RIGHT) && startD / 5 < bossT) { startD = (startD == 1) ? 5 : startD + 5; sfx(0); }
+    if (btnp(LEFT)) { startD = (startD <= 5) ? 1 : startD - 5; sfx(0); }
+  }
+  if (btnp(A)) {
+    if (sel == 0) { enterDungeon(); return; }
+    if (sel == 1 || sel == 2 || sel == 3) {
+      var l = sel == 1 ? wpn : (sel == 2 ? arm : vit);
+      var c = upCost(sel, l);
+      if (l >= 10) { sfx(6); }
+      else if (coins < c) { sfx(6); msgT = 30; msgK = 5; }
+      else {
+        coins -= c; sfx(4);
+        if (sel == 1) wpn++; else if (sel == 2) arm++; else vit++;
+        store();
+      }
+    } else if (sel == 4) {
+      if (pots >= potCap() || coins < 20) { sfx(6); msgT = 30; msgK = 5; }
+      else { coins -= 20; pots++; sfx(1); store(); }
+    } else {
+      var r = 0;
+      while (r < 3 && (relics & (1 << r))) r++;
+      if (r >= 3 || tokens < relicCost(r)) { sfx(6); msgT = 30; msgK = 6; }
+      else { tokens -= relicCost(r); relics |= (1 << r); sfx(2); burst(80, 70, 20, YELLOW); store(); }
+    }
+  }
+  if (msgT) msgT--;
+  cls(BLACK);
+  ctext(2, ORANGE, "TOWN");
+  text(2, 12, YELLOW, "GOLD");
+  num(34, 12, YELLOW, coins);
+  text(80, 12, CYAN, "LV");
+  num(94, 12, CYAN, lvl);
+  text(112, 12, PINK, "TK");
+  num(128, 12, PINK, tokens);
+  for (var k = 0; k < 6; k++) {
+    var y = 26 + k * 14;
+    if (k == sel) rect(0, y - 2, SW, 13, NAVY);
+    var c = k == sel ? WHITE : GRAY;
+    if (k == 0) {
+      text(4, y, c, "DESCEND");
+      text(76, y, DKGRAY, "FROM");
+      num(104, y, LIME, startD);
+    } else if (k == 1) { text(4, y, c, "WEAPON"); num(76, y, LIME, wpn); if (wpn < 10) num(104, y, coins >= upCost(1, wpn) ? YELLOW : RED, upCost(1, wpn)); else text(104, y, LIME, "MAX"); }
+    else if (k == 2) { text(4, y, c, "ARMOR"); num(76, y, LIME, arm); if (arm < 10) num(104, y, coins >= upCost(2, arm) ? YELLOW : RED, upCost(2, arm)); else text(104, y, LIME, "MAX"); }
+    else if (k == 3) { text(4, y, c, "VITALITY"); num(76, y, LIME, vit); if (vit < 10) num(104, y, coins >= upCost(3, vit) ? YELLOW : RED, upCost(3, vit)); else text(104, y, LIME, "MAX"); }
+    else if (k == 4) { text(4, y, c, "POTION"); num(76, y, LIME, pots); text(88, y, DKGRAY, "/"); num(94, y, DKGRAY, potCap()); text(112, y, coins >= 20 ? YELLOW : RED, "20"); }
+    else {
+      text(4, y, c, "RELIC");
+      for (var r = 0; r < 3; r++) rect(60 + r * 10, y, 8, 8, (relics & (1 << r)) ? PINK : DKGRAY);
+      text(100, y, DKGRAY, "TK");
+      var nr = 0;
+      while (nr < 3 && (relics & (1 << nr))) nr++;
+      if (nr < 3) num(116, y, tokens >= relicCost(nr) ? YELLOW : RED, relicCost(nr)); else text(112, y, LIME, "ALL");
+    }
+  }
+  text(2, 112, DKGRAY, "DEEPEST");
+  num(52, 112, WHITE, deepest);
+  text(70, 112, DKGRAY, "KILLS");
+  num(104, 112, WHITE, kills);
+  if (msgT) { rect(0, 118, SW, 10, BLACK); ctext(119, ORANGE, msgK == 5 ? "NOT ENOUGH" : "NEED TOKENS"); }
+}
+
+func enterDungeon() {
+  maxhp = maxHpNow(); hp = maxhp;
+  depth = startD; loot = 0; carry = pots;
+  mode = 1;
+  genFloor();
+}
+
+// ---------------------------------------------------------------- dungeon
+func carve(x0, y0, w, h) {
+  for (var y = y0; y < y0 + h; y++)
+    for (var x = x0; x < x0 + w; x++)
+      if (x > 0 && y > 0 && x < W - 1 && y < H - 1) map[y * W + x] = 130;
+}
+
+func tileAt(x, y) {
+  if (x < 0 || y < 0 || x >= W || y >= H) return 65;
+  return map[y * W + x];
+}
+
+func enemyAt(x, y) {
+  for (var i = 0; i < NE; i++) if (et[i] && ex[i] == x && ey[i] == y) return i;
+  return -1;
+}
+
+func freeSpot() {
+  for (var t = 0; t < 30; t++) {
+    var i = rnd(rooms);
+    var x = rx[i] + rnd(rw[i]);
+    var y = ry[i] + rnd(rh[i]);
+    if (tileAt(x, y) == 130 && enemyAt(x, y) < 0 && !(x == px && y == py)) return y * W + x;
+  }
+  return -1;
+}
+
+func genFloor() {
+  memfill(map, 240, 65);
+  for (var i = 0; i < NE; i++) et[i] = 0;
+  rooms = 0; bossAlive = 0;
+  for (var t = 0; t < 30 && rooms < 6; t++) {
+    var w = 3 + rnd(5);
+    var h = 3 + rnd(3);
+    var x = 1 + rnd(W - w - 2);
+    var y = 1 + rnd(H - h - 2);
+    var ok = 1;
+    for (var k = 0; k < rooms; k++)
+      if (hit(x - 1, y - 1, w + 2, h + 2, rx[k], ry[k], rw[k], rh[k])) ok = 0;
+    if (ok) {
+      rx[rooms] = x; ry[rooms] = y; rw[rooms] = w; rh[rooms] = h;
+      carve(x, y, w, h);
+      rooms++;
+    }
+  }
+  wait();
+  for (var k = 1; k < rooms; k++) {
+    var ax = rx[k - 1] + rw[k - 1] / 2;
+    var ay = ry[k - 1] + rh[k - 1] / 2;
+    var bx = rx[k] + rw[k] / 2;
+    var by = ry[k] + rh[k] / 2;
+    var x = ax;
+    while (x != bx) { carve(x, ay, 1, 1); x += (bx > x) ? 1 : -1; }
+    var y = ay;
+    while (y != by) { carve(bx, y, 1, 1); y += (by > y) ? 1 : -1; }
+  }
+  px = rx[0] + rw[0] / 2;
+  py = ry[0] + rh[0] / 2;
+  sx0 = px; sy0 = py;
+  wait();
+  var sx = rx[rooms - 1] + rw[rooms - 1] / 2;
+  var sy = ry[rooms - 1] + rh[rooms - 1] / 2;
+  map[sy * W + sx] = 3 | (5 << 6);
+  for (var i = 0; i < 4 + rnd(3); i++) { var c = freeSpot(); if (c >= 0) map[c] = 5 | (3 << 6); }
+  for (var i = 0; i < 1 + rnd(2); i++) { var c = freeSpot(); if (c >= 0) map[c] = 4 | (4 << 6); }
+  wait();
+  var n = 3 + depth / 3 + tier();
+  if (n > NE - 1) n = NE - 1;
+  for (var i = 0; i < n; i++) {
+    var c = freeSpot();
+    if (c >= 0 && c != py * W + px) {
+      ex[i] = c % W; ey[i] = c / W;
+      var r = rnd(100);
+      et[i] = 1;
+      if (depth > 2 && r > 45) et[i] = 2;
+      if (depth > 5 && r > 75) et[i] = 3;
+      ehp[i] = et[i] == 1 ? 2 + depth / 4 : (et[i] == 2 ? 4 + depth / 2 : 6 + depth);
+    }
+  }
+  if (depth % 5 == 0) {            // boss guards the stairs
+    et[NE - 1] = 4; ex[NE - 1] = sx; ey[NE - 1] = sy; ehp[NE - 1] = 20 + depth * 3; bossAlive = 1;
+  }
+  msgT = 40; msgK = 0;
+}
+
+func finish(head) {
+  var keep = loot;
+  if (head == 0) keep = loot / 2;
+  coins = min(32000, coins + keep);
+  pots = carry;
+  deepest = max(deepest, min(depth, 30));
+  store();
+  addscore(depth * 100 + keep);
+  gameover(head == 0 ? "YOU FELL" : (head == 1 ? "BACK IN TOWN" : "DELVER SUPREME"));
+}
+
+func hurtPlayer(d) {
+  var dd = max(1, d - arm / 3);
+  hp -= dd;
+  hurtT = 6;
+  sfx(6); shake(100, 1);
+  if (hp <= 0) { hp = 0; sfx(3); led(255, 0, 0, 200); finish(0); }
+}
+
+func enemyTurn() {
+  for (var i = 0; i < NE; i++) {
+    if (!et[i]) continue;
+    var dx = px - ex[i];
+    var dy = py - ey[i];
+    var dist = abs(dx) + abs(dy);
+    if (dist == 1) {
+      if (rnd(100) < (et[i] == 4 ? 85 : 65)) hurtPlayer(1 + rnd(2 + depth / 3) + (et[i] == 3 ? 1 : 0) + (et[i] == 4 ? 3 + depth / 4 : 0));
+      continue;
+    }
+    if (et[i] == 4) continue;
+    var mx = 0;
+    var my = 0;
+    if (et[i] == 1) { mx = rnd(3) - 1; if (rnd(2)) { my = rnd(3) - 1; mx = 0; } }
+    else if (dist < 8 && (et[i] == 3 || rnd(100) < 60)) {
+      if (abs(dx) > abs(dy)) mx = sign(dx); else my = sign(dy);
+    }
+    var nx = ex[i] + mx;
+    var ny = ey[i] + my;
+    if ((mx || my) && tileAt(nx, ny) != 65 && enemyAt(nx, ny) < 0 && !(nx == px && ny == py)) { ex[i] = nx; ey[i] = ny; }
+  }
+}
+
+func addXp(n) {
+  var before = lvl;
+  xp = min(xp + n, 30000);
+  calcLvl();
+  if (lvl > before) { maxhp = maxHpNow(); hp = min(maxhp, hp + 4); msgT = 40; msgK = 3; sfx(2); }
+}
+
+func move(dx, dy) {
+  var nx = px + dx;
+  var ny = py + dy;
+  var e = enemyAt(nx, ny);
+  if (e >= 0) {
+    var d = 1 + rnd(3) + wpn + lvl / 4;
+    ehp[e] -= d;
+    sfx(0); burst(nx * 8 + 4, 16 + ny * 8 + 4, 6, RED);
+    if (ehp[e] <= 0) {
+      var boss = et[e] == 4;
+      et[e] = 0; kills++;
+      addXp(boss ? 20 + depth : 2 + depth);
+      loot += (3 + depth) * ((relics & 1) ? 5 : 4) / 4;
+      sfx(4);
+      if (boss) {
+        bossAlive = 0; tokens = min(20, tokens + 1);
+        if (depth / 5 > bossT) bossT = depth / 5;
+        msgT = 50; msgK = 4; sfx(2); burst(nx * 8 + 4, 16 + ny * 8 + 4, 20, YELLOW);
+        if (depth >= 30) { depth = 31; finish(2); }
+      }
+    }
+    return 1;
+  }
+  var t = tileAt(nx, ny);
+  if (t == 65) return 0;
+  px = nx; py = ny;
+  sfx(7);
+  var base = t & 63;
+  if (base == 5) { map[ny * W + nx] = 130; loot += 3 + depth * 2; sfx(4); msgT = 20; msgK = 1; }
+  if (base == 4) { map[ny * W + nx] = 130; hp = min(maxhp, hp + 6); sfx(2); msgT = 20; msgK = 2; }
+  if (base == 3) { depth++; deepest = max(deepest, depth); sfx(2); genFloor(); return 0; }
+  return 1;
+}
+
+func dungeonFrame() {
+  var dx = 0;
+  var dy = 0;
+  var go = 0;
+  if (btnp(LEFT))  { dx = -1; go = 1; repT = 8; }
+  if (btnp(RIGHT)) { dx = 1;  go = 1; repT = 8; }
+  if (btnp(UP))    { dy = -1; go = 1; repT = 8; }
+  if (btnp(DOWN))  { dy = 1;  go = 1; repT = 8; }
+  if (!go && (btn(LEFT) || btn(RIGHT) || btn(UP) || btn(DOWN))) {
+    repT--;
+    if (repT <= 0) {
+      repT = 4; go = 1;
+      if (btn(LEFT)) dx = -1; else if (btn(RIGHT)) dx = 1; else if (btn(UP)) dy = -1; else dy = 1;
+    }
+  }
+  if (btn(A) && btn(B) && px == sx0 && py == sy0) { finish(1); return; }
+  if (btnp(B) && !btn(A) && carry > 0 && hp < maxhp) { carry--; hp = min(maxhp, hp + 8 + vit); sfx(2); go = 2; }
+  else if (btnp(A) && !btn(B)) go = 2;
+  if (go == 2) enemyTurn();
+  else if (go == 1) { if (move(dx, dy)) enemyTurn(); }
+  flash++;
+  if (hurtT > 0) hurtT--;
+  if (msgT > 0) msgT--;
+
+  cls(BLACK);
+  drawmap(map, W, H, 0, 16);
+  for (var i = 0; i < NE; i++) {
+    if (et[i]) {
+      var col = et[i] == 1 ? PINK : (et[i] == 2 ? LIME : (et[i] == 3 ? WHITE : RED));
+      spr(ex[i] * 8, 16 + ey[i] * 8, et[i] == 1 ? bat : (et[i] == 2 ? slime : skel), col);
+    }
+  }
+  spr(px * 8, 16 + py * 8, hero, hurtT ? RED : CYAN);
+  text(2, 3, WHITE, "HP");
+  rect(16, 3, maxhp * 2, 7, DKGRAY);
+  rect(16, 3, hp * 2, 7, hp * 3 < maxhp ? RED : GREEN);
+  text(92, 3, WHITE, "D");
+  num(100, 3, CYAN, depth);
+  text(116, 3, YELLOW, "$");
+  num(124, 3, YELLOW, loot);
+  text(2, 114, GRAY, "POT");
+  num(26, 114, PINK, carry);
+  text(48, 114, GRAY, "ATK");
+  num(72, 114, ORANGE, 1 + wpn + lvl / 4);
+  if (px == sx0 && py == sy0) text(96, 114, DKGRAY, "A+B LEAVE");
+  if (msgT > 0) ctext(104, YELLOW, msgK == 0 ? (bossAlive ? "BOSS FLOOR" : "NEW FLOOR") : (msgK == 1 ? "GOLD!" : (msgK == 2 ? "HEALED" : (msgK == 3 ? "LEVEL UP!" : "BOSS DOWN +TOKEN"))));
+}
+
+func frame() {
+  if (mode == 0) townFrame(); else dungeonFrame();
+}

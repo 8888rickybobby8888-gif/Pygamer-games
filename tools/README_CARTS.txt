@@ -9,7 +9,7 @@ screen, per-cart high scores, and hot-seat 2 Player if the cart declares it.
 Files in this folder
   make_carts.py     compiler + self-test:  python make_carts.py   (builds tools/out/carts/*.arc)
   arcvm_ref.py      reference interpreter = the specification of the VM (also used by the self-test)
-  carts/*.arcl      the cartridge sources (22 games, see below) - read them, copy them, change them
+  carts/*.arcl      the cartridge sources (26 games, see below) - read them, copy them, change them
   builtin_games.txt the built-in game names (used by the Game Maker page's name check)
   install_assets.ps1 -Carts   copies tools\out\carts\*.arc to <drive>:\carts\
 
@@ -118,8 +118,11 @@ THE CARTRIDGES (the expansion list)
   PAIRS         match the cards                    RALLY PONG    outlast the CPU
   TURBO RACER   beat the clock                     SKY RUNNER    run and jump
   SNAKE PLUS    snake with powers                  ZAP ZAP       whack and dodge
-  (the last eleven are the formerly retired carts)
-  The firmware lists at most 32 carts, sorted by name. Keep each cart under about 4.5 KB.
+  (the last eleven above are the formerly retired carts)
+  PROGRESSION GAMES (use the 64 save bytes; leave from the pause menu to save, or finish a round):
+  SHOP TYCOON   upgrade shops, franchise for stars    STAR TRADER   trade routes, ships, rank unlocks ports
+  DELVER        dungeon runs + town upgrades, bosses  HOMESTEAD     grid settlement, 5 eras, wonders reset
+  The firmware lists at most 32 carts, sorted by name; their saves live in /arcadia/carts.bin. Keep each cart under about 4.5 KB.
 
 NAMES
   make_carts.py does not check cart names against the built-in games: a cart may share a name or genre with one.

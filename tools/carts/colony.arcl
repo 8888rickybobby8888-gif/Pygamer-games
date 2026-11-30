@@ -1,0 +1,314 @@
+// HOMESTEAD : grow a settlement on a grid. Fields feed you, mills give wood, markets give coins. Wells boost
+// neighbouring fields, houses and temples boost everything. Advance through five eras to unlock more land and
+// finally raise a WONDER, which starts a new world with a permanent bonus. Progress is saved (64 bytes).
+//   save: 0-5 food/wood/coin | 6 era | 7 wonders | 8-9 lifetime | 10-57 tiles (type | level << 3)
+@name "HOMESTEAD"
+@blurb "Strategy: found a realm"
+@author "Arcadia"
+@version 1
+@color lime
+@tiers "NORMAL" "EASY" "HARD" "EXTREME"
+@help "D-pad: move, A: build" "B: change building" "Hold A + B: demolish"
+@icon "...##..."
+      "..####.."
+      ".######."
+      "########"
+      ".#.##.#."
+      ".#.##.#."
+      ".######."
+      "........"
+@sprite field  "#.#.#.#."
+               ".#.#.#.#"
+               "#.#.#.#."
+               ".#.#.#.#"
+               "#.#.#.#."
+               ".#.#.#.#"
+               "#.#.#.#."
+               ".#.#.#.#"
+@sprite mill   "...##..."
+               "..####.."
+               ".######."
+               "#.####.#"
+               "..####.."
+               "..#..#.."
+               "..#..#.."
+               ".##..##."
+@sprite market "########"
+               "#.#.#.#."
+               "########"
+               ".#....#."
+               ".#.##.#."
+               ".#.##.#."
+               ".#.##.#."
+               "########"
+@sprite well   "..####.."
+               ".#....#."
+               ".#....#."
+               "########"
+               "#.#..#.#"
+               "#.#..#.#"
+               "#.####.#"
+               "########"
+@sprite house  "...##..."
+               "..####.."
+               ".######."
+               "########"
+               "#.#..#.#"
+               "#.#..#.#"
+               "#.####.#"
+               "########"
+@sprite temple "...##..."
+               "..####.."
+               "########"
+               ".#.##.#."
+               ".#.##.#."
+               ".#.##.#."
+               ".#.##.#."
+               "########"
+@sprite wonder "...##..."
+               "...##..."
+               "..####.."
+               ".######."
+               "########"
+               "#.####.#"
+               "#.####.#"
+               "########"
+@sprite locked "########"
+               "#......#"
+               "#.####.#"
+               "#.#..#.#"
+               "#.####.#"
+               "#.####.#"
+               "#......#"
+               "########"
+@sprite eraup  "...##..."
+               "..####.."
+               ".######."
+               "...##..."
+               "...##..."
+               "...##..."
+               "........"
+               "........"
+
+const COLS = 8;
+array tile[48];
+array res[3];                       // food, wood, coin
+array costW[8] = {0, 6, 4, 8, 20, 30, 120, 0};
+array costC[8] = {0, 2, 4, 6, 16, 24, 120, 0};
+array eraF[4] = {300, 1500, 6000, 15000};
+array eraW[4] = {400, 2000, 8000, 20000};
+array rowsOf[5] = {2, 3, 4, 5, 6};
+array avail[8];                     // building types the picker cycles through
+
+var era, wonders, life, cx, cy, bsel, navail, tick, inc0, inc1, inc2, msg, msgT, flash, repT;
+
+func tType(i) { return tile[i] & 7; }
+func tLv(i) { return tile[i] >> 3; }
+
+func addAvail(t) { avail[navail] = t; navail++; }
+
+func buildList() {
+  navail = 0;
+  addAvail(1); addAvail(2); addAvail(3);
+  if (era >= 1) addAvail(4);
+  addAvail(5);
+  if (era >= 2) addAvail(6);
+  if (era >= 4) addAvail(7);
+  if (era < 4) addAvail(0);     // 0 = advance to the next era
+  if (bsel >= navail) bsel = 0;
+}
+
+func load() {
+  for (var r = 0; r < 3; r++) {
+    res[r] = saveget(r * 2) + saveget(r * 2 + 1) * 256;
+    if (res[r] < 0 || res[r] > 32000) res[r] = 0;
+  }
+  era = min(saveget(6), 4);
+  wonders = min(saveget(7), 20);
+  life = saveget(8) + saveget(9) * 256;
+  if (life < 0) life = 0;
+  for (var i = 0; i < 48; i++) {
+    tile[i] = saveget(10 + i);
+    if ((tile[i] & 7) == 0 || (tile[i] & 7) > 6 || (tile[i] >> 3) < 1 || (tile[i] >> 3) > 3) tile[i] = 0;
+  }
+}
+
+func store() {
+  for (var r = 0; r < 3; r++) { saveset(r * 2, res[r] & 255); saveset(r * 2 + 1, (res[r] >> 8) & 255); }
+  saveset(6, era); saveset(7, wonders);
+  saveset(8, life & 255); saveset(9, (life >> 8) & 255);
+  for (var i = 0; i < 48; i++) saveset(10 + i, tile[i]);
+}
+
+func freshWorld() {
+  memfill(tile, 48, 0);
+  res[0] = 0; res[1] = 40; res[2] = 40;
+  era = 0;
+}
+
+func init() {
+  load();
+  if (res[0] == 0 && res[1] == 0 && res[2] == 0 && era == 0 && life == 0 && tType(0) == 0) freshWorld();
+  cx = 0; cy = 0; bsel = 0; tick = 0; msg = ""; msgT = 0; flash = 0; repT = 0;
+  buildList();
+  rates();
+}
+
+func say(m) { msg = m; msgT = 50; }
+
+func hasWell(i) {
+  var r = i / COLS;
+  var c = i % COLS;
+  if (r > 0 && tType(i - COLS) == 4) return 1;
+  if (r < 5 && tType(i + COLS) == 4) return 1;
+  if (c > 0 && tType(i - 1) == 4) return 1;
+  if (c < COLS - 1 && tType(i + 1) == 4) return 1;
+  return 0;
+}
+
+// production per tick (every 2 seconds), left in inc0..inc2
+func rates() {
+  var sf = 0; var sw = 1; var sc = 1; var h = 0; var tp = 0;
+  var n = rowsOf[era] * COLS;
+  for (var i = 0; i < n; i++) {
+    var t = tType(i);
+    if (t == 0) continue;
+    var l = tLv(i);
+    if (t == 5) h++;
+    if (t == 6) tp += l;
+    if (t == 1) sf += l * (hasWell(i) ? 3 : 2);
+    if (t == 2) sw += l * 2;
+    if (t == 3) sc += l * 2;
+  }
+  var pct = 100 + 4 * h + 8 * tp + 25 * wonders;
+  var m = (pct * 256) / 100;
+  inc0 = fmul(sf, m); inc1 = fmul(sw, m); inc2 = fmul(sc, m);
+}
+
+func add(r, n) { res[r] = min(32000, res[r] + n); }
+
+func build() {
+  var t = avail[bsel];
+  var i = cy * COLS + cx;
+  if (t == 0) {                                      // advance era
+    if (res[0] < eraF[era] || res[1] < eraW[era] || res[2] < eraW[era]) { say("NEED MORE RESOURCES"); sfx(6); return; }
+    res[0] -= eraF[era]; res[1] -= eraW[era]; res[2] -= eraW[era];
+    era++; sfx(2); burst(80, 60, 24, YELLOW); shake(250, 2);
+    say("NEW ERA! MORE LAND");
+    buildList(); bsel = 0; rates(); store();
+    return;
+  }
+  if (t == 7) {                                      // wonder: new world
+    if (res[0] < 30000 || res[1] < 30000 || res[2] < 30000) { say("NEED 30000 OF EACH"); sfx(6); return; }
+    wonders++;
+    addscore(wonders * 1000 + life / 16);
+    freshWorld();
+    store();
+    gameover("WONDER BUILT");
+    return;
+  }
+  var ty = tType(i);
+  if (ty == 0) {
+    if (res[1] < costW[t] || res[2] < costC[t]) { say("NOT ENOUGH"); sfx(6); return; }
+    res[1] -= costW[t]; res[2] -= costC[t];
+    tile[i] = t | (1 << 3);
+    sfx(4); burst(cx * 16 + 8, 18 + cy * 16 + 8, 8, LIME);
+  } else if (ty == t && (t <= 3) && tLv(i) < 3) {
+    var l = tLv(i);
+    var w = costW[t] * (l + 1) * 6;
+    var c = costC[t] * (l + 1) * 6;
+    if (res[1] < w || res[2] < c) { say("NOT ENOUGH"); sfx(6); return; }
+    res[1] -= w; res[2] -= c;
+    tile[i] = t | ((l + 1) << 3);
+    sfx(2);
+  } else { say(ty == t ? "MAX LEVEL" : "TILE IN USE"); sfx(6); return; }
+  rates(); store();
+}
+
+func demolish() {
+  var i = cy * COLS + cx;
+  var t = tType(i);
+  if (t == 0) return;
+  add(1, costW[t] / 2); add(2, costC[t] / 2);
+  tile[i] = 0; sfx(3);
+  rates(); store();
+}
+
+func typeColor(t) {
+  if (t == 1) return LIME;
+  if (t == 2) return BROWN;
+  if (t == 3) return YELLOW;
+  if (t == 4) return CYAN;
+  if (t == 5) return ORANGE;
+  if (t == 6) return PINK;
+  return WHITE;
+}
+
+func drawType(x, y, t, flags) {
+  if (t == 1) sprf(x, y, field, LIME, flags);
+  else if (t == 2) sprf(x, y, mill, BROWN, flags);
+  else if (t == 3) sprf(x, y, market, YELLOW, flags);
+  else if (t == 4) sprf(x, y, well, CYAN, flags);
+  else if (t == 5) sprf(x, y, house, ORANGE, flags);
+  else if (t == 6) sprf(x, y, temple, PINK, flags);
+  else if (t == 7) sprf(x, y, wonder, WHITE, flags);
+  else sprf(x, y, eraup, LIME, flags);
+}
+
+func frame() {
+  tick++;
+  if (tick >= 60) {
+    tick = 0;
+    add(0, inc0); add(1, inc1); add(2, inc2);
+    life = min(30000, life + (inc0 + inc1 + inc2) / 8 + 1);
+    store();
+  }
+  var rows = rowsOf[era];
+  var go = 0;
+  if (btnp(LEFT))  { cx = (cx + COLS - 1) % COLS; go = 1; repT = 8; }
+  if (btnp(RIGHT)) { cx = (cx + 1) % COLS; go = 1; repT = 8; }
+  if (btnp(UP))    { cy = (cy + rows - 1) % rows; go = 1; repT = 8; }
+  if (btnp(DOWN))  { cy = (cy + 1) % rows; go = 1; repT = 8; }
+  if (cy >= rows) cy = rows - 1;
+  if (btnp(B)) {
+    if (btn(A)) demolish();
+    else { bsel = (bsel + 1) % navail; sfx(0); }
+  }
+  if (btnp(A) && !btn(B)) build();
+  if (msgT) msgT--;
+  if (flash) flash--;
+
+  cls(BLACK);
+  text(2, 1, LIME, "F");  num(10, 1, WHITE, res[0]);
+  text(46, 1, BROWN, "W"); num(54, 1, WHITE, res[1]);
+  text(92, 1, YELLOW, "C"); num(100, 1, WHITE, res[2]);
+  text(2, 9, DKGRAY, "+"); num(8, 9, DKGRAY, inc0);
+  text(46, 9, DKGRAY, "+"); num(52, 9, DKGRAY, inc1);
+  text(92, 9, DKGRAY, "+"); num(98, 9, DKGRAY, inc2);
+  text(128, 9, DKGRAY, "/2s");
+  text(128, 1, GRAY, "ERA"); num(150, 1, WHITE, era + 1);
+  for (var i = 0; i < 48; i++) {
+    var x = (i % COLS) * 16;
+    var y = 18 + (i / COLS) * 16;
+    if (i / COLS >= rows) { sprf(x, y, locked, DKGRAY, 4); continue; }
+    var t = tType(i);
+    rect(x, y, 15, 15, t ? DKGRAY : NAVY);
+    if (t) {
+      drawType(x, y, t, 4);
+      for (var l = 0; l < tLv(i); l++) pix(x + 12 + (l > 0 ? 0 : 0), y + 11 - l * 3, WHITE);
+    }
+  }
+  box(cx * 16, 18 + cy * 16, 16, 16, WHITE);
+  // build panel (right of the grid is the grid itself: draw the choice on the bottom strip)
+  var t = avail[bsel];
+  rect(0, 114, SW, 14, BLACK);
+  drawType(2, 113, t, 0);
+  if (t == 0) { text(14, 116, LIME, "ERA UP"); num(56, 116, res[0] >= eraF[era] ? LIME : RED, eraF[era]); num(92, 116, res[1] >= eraW[era] && res[2] >= eraW[era] ? LIME : RED, eraW[era]); }
+  else if (t == 7) text(14, 116, WHITE, "WONDER 30000 EACH");
+  else {
+    text(14, 116, typeColor(t), t == 1 ? "FIELD" : (t == 2 ? "MILL" : (t == 3 ? "MARKET" : (t == 4 ? "WELL" : (t == 5 ? "HOUSE" : "TEMPLE")))));
+    text(64, 116, BROWN, "W"); num(72, 116, res[1] >= costW[t] ? WHITE : RED, costW[t]);
+    text(100, 116, YELLOW, "C"); num(108, 116, res[2] >= costC[t] ? WHITE : RED, costC[t]);
+  }
+  if (msgT) { rect(0, 104, SW, 9, BLACK); ctext(105, ORANGE, msg); }
+}

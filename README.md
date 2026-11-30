@@ -9,7 +9,7 @@ A multi-game collection for the [Adafruit PyGamer](https://www.adafruit.com/prod
 - **Game picker** with icons, favourites, recents, category filters, a screensaver and a random-game shortcut.
 - **Settings**: display, sound, tilt controls, diagnostics, a USB drive mode, and save and reset options.
 - **Expansion content from the USB drive**:
-  - `.arc` cartridges (22 sources included; the firmware lists up to 32) that run on a built-in bytecode VM
+  - `.arc` cartridges (26 sources included, four of them long-running progression games with persistent saves; the firmware lists up to 32) that run on a built-in bytecode VM
   - level packs
   - art banners
   - the Portal level file
