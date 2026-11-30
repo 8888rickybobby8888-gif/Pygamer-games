@@ -73,6 +73,7 @@
 // real screen.
 
 #include <Adafruit_Arcada.h>
+#include "EmbeddedCarts.h"   // cartridges built into the firmware (tools/embed_carts.py)
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>   // sbrk() for freeRamNow()
@@ -101,6 +102,7 @@ struct CartEntry {
   uint8_t col;       // picker colour (palette index)
   uint8_t flags;     // bit0 supports 2P, bit1 lower score is better
   uint32_t key;      // FNV-1a of the lower-case file name (links the entry to its carts.bin record)
+  uint8_t emb;       // 0 = file in /carts, else 1 + index into kEmbCarts (cartridge built into the firmware)
 };
 #define CART_SAVE 64   // persistent bytes per cartridge (carts.bin format ACB2; the old 16-byte ACB1 files are still read)
 struct CartRec { uint32_t key; uint16_t plays; uint16_t pad; int32_t best[4]; uint8_t save[CART_SAVE]; };
@@ -28972,13 +28974,44 @@ static bool cartNameIsArc(const char* n) {
   size_t l = strlen(n);
   return l >= 5 && l < 20 && n[0] != '.' && strcasecmp(n + l - 4, ".arc") == 0;
 }
+static uint32_t cartKeyOf(const char* nm) {
+  uint32_t key = 2166136261UL;
+  for (const char* q = nm; *q; q++) key = (key ^ (uint8_t)tolower((unsigned char)*q)) * 16777619UL;
+  return key;
+}
+static void cartSortList() {
+  for (int i = 1; i < (int)s_cartN; i++) {   // insertion sort by display name
+    CartEntry t = s_carts[i];
+    int j = i - 1;
+    while (j >= 0 && strcasecmp(s_carts[j].name, t.name) > 0) { s_carts[j + 1] = s_carts[j]; j--; }
+    s_carts[j + 1] = t;
+  }
+  Serial.print("Carts: found ");
+  Serial.println((int)s_cartN);
+}
 static void cartScan() {
   s_cartN = 0;
   s_cartBad = 0;
   s_cartDirOk = false;
-  if (!bannerFsOk() || !arcada.exists(CART_DIR)) return;
+  for (int e = 0; e < EMB_CART_N && s_cartN < CART_MAX; e++) {   // cartridges built into the firmware
+    const uint8_t* h = kEmbCarts[e].data;
+    CartInfo ci;
+    if (!cartParseHdr(h, kEmbCarts[e].size, &ci)) { s_cartBad++; continue; }
+    CartEntry& c = s_carts[s_cartN];
+    memset(&c, 0, sizeof(c));
+    strncpy(c.file, kEmbCarts[e].file, sizeof(c.file) - 1);
+    memcpy(c.name, h + 32, 15);
+    memcpy(c.blurb, h + 48, 23);
+    memcpy(c.icon, h + 120, 8);
+    c.col = ci.col;
+    c.flags = (uint8_t)(ci.flags & 3);
+    c.key = cartKeyOf(c.file);
+    c.emb = (uint8_t)(e + 1);
+    s_cartN++;
+  }
+  if (!bannerFsOk() || !arcada.exists(CART_DIR)) { cartSortList(); return; }
   File dir = arcada.open(CART_DIR);
-  if (!dir) return;
+  if (!dir) { cartSortList(); return; }
   s_cartDirOk = true;
   for (int guard = 0; guard < 96; guard++) {
     File e = dir.openNextFile();
@@ -29008,20 +29041,14 @@ static void cartScan() {
     memcpy(c.icon, h + 120, 8);
     c.col = ci.col;
     c.flags = (uint8_t)(ci.flags & 3);
-    uint32_t key = 2166136261UL;
-    for (const char* q = nm; *q; q++) key = (key ^ (uint8_t)tolower((unsigned char)*q)) * 16777619UL;
-    c.key = key;
-    s_cartN++;
+    c.key = cartKeyOf(nm);
+    int dup = -1;
+    for (int j = 0; j < (int)s_cartN; j++) if (s_carts[j].key == c.key) dup = j;
+    if (dup >= 0) s_carts[dup] = c;   // a cart on the drive replaces the built-in one with the same file name
+    else s_cartN++;
   }
   dir.close();
-  for (int i = 1; i < (int)s_cartN; i++) {   // insertion sort by display name
-    CartEntry t = s_carts[i];
-    int j = i - 1;
-    while (j >= 0 && strcasecmp(s_carts[j].name, t.name) > 0) { s_carts[j + 1] = s_carts[j]; j--; }
-    s_carts[j + 1] = t;
-  }
-  Serial.print("Carts: found ");
-  Serial.println((int)s_cartN);
+  cartSortList();
 }
 
 // ---- load / release ----
@@ -29056,36 +29083,48 @@ static void cartStartEntry(CartVm& v, uint16_t addr) {
 }
 
 // Loads /carts/<file> into one heap block; returns 0 on success or an error code (E3xx).
-static uint16_t cartLoad(const char* file) {
-  if (!bannerFsOk()) return 301;
-  char path[40];
-  snprintf(path, sizeof(path), CART_DIR "/%s", file);
-  File f = arcada.open(path, O_READ);
-  if (!f) return 302;
-  uint32_t sz = (uint32_t)f.size();
+static uint16_t cartLoad(const char* file, uint8_t emb) {
+  File f;
+  const uint8_t* esrc = NULL;   // payload of a cartridge built into the firmware
+  uint32_t sz;
   uint8_t h[CART_HDR];
   CartInfo ci;
-  if (sz < CART_HDR || sz > CART_FILE_MAX || f.read(h, CART_HDR) != CART_HDR || !cartParseHdr(h, sz, &ci)) {
-    f.close();
-    return 303;
+  if (emb) {
+    esrc = kEmbCarts[emb - 1].data;
+    sz = kEmbCarts[emb - 1].size;
+    if (sz < CART_HDR || sz > CART_FILE_MAX) return 303;
+    memcpy(h, esrc, CART_HDR);
+    if (!cartParseHdr(h, sz, &ci)) return 303;
+  } else {
+    if (!bannerFsOk()) return 301;
+    char path[40];
+    snprintf(path, sizeof(path), CART_DIR "/%s", file);
+    f = arcada.open(path, O_READ);
+    if (!f) return 302;
+    sz = (uint32_t)f.size();
+    if (sz < CART_HDR || sz > CART_FILE_MAX || f.read(h, CART_HDR) != CART_HDR || !cartParseHdr(h, sz, &ci)) {
+      f.close();
+      return 303;
+    }
   }
   uint32_t pay = sz - CART_HDR;
   uint32_t off0 = (sizeof(CartVm) + 3U) & ~3U;
   uint32_t offMem = (off0 + pay + 3U) & ~3U;
   uint32_t need = offMem + (uint32_t)ci.memWords * 2U + 4U;
   s_cartLastRam = need;
-  if (!extMemFits(need, CART_RAM_MARGIN)) { f.close(); return 305; }
+  if (!extMemFits(need, CART_RAM_MARGIN)) { if (!emb) f.close(); return 305; }
   uint8_t* blk = extMemGet(need);
-  if (!blk) { f.close(); return 305; }
+  if (!blk) { if (!emb) f.close(); return 305; }
   uint8_t* pp = blk + off0;
   bool ok = true;
   uint32_t got = 0;
+  if (emb) { memcpy(pp, esrc + CART_HDR, pay); got = pay; }
   while (ok && got < pay) {
     uint32_t want = pay - got > 256 ? 256 : pay - got;
     int r = f.read(pp + got, want);
     if (r <= 0) ok = false; else got += (uint32_t)r;
   }
-  f.close();
+  if (!emb) f.close();
   if (!ok || cartFnv(pp, pay, 2166136261UL) != ci.sum) { extMemPut(blk); return 304; }
   memset(blk, 0, sizeof(CartVm));
   CartVm& v = *(CartVm*)blk;
@@ -29444,6 +29483,19 @@ static void cartRun() {
   }
 }
 
+// Header of a cartridge, from the firmware (embedded) or from /carts. True when h holds a valid ARC1 header.
+static bool cartHeader(const CartEntry& c, uint8_t* h) {
+  if (c.emb) { memcpy(h, kEmbCarts[c.emb - 1].data, CART_HDR); return true; }
+  if (!bannerFsOk()) return false;
+  char path[40];
+  snprintf(path, sizeof(path), CART_DIR "/%s", c.file);
+  File f = arcada.open(path, O_READ);
+  if (!f) return false;
+  bool ok = f.read(h, CART_HDR) == CART_HDR && memcmp(h, "ARC1", 4) == 0;
+  f.close();
+  return ok;
+}
+
 // ---- cart flow: launch -> title -> playing -> over ----
 static void cartEnterTitle() {
   if (s_cartCur < 0 || s_cartCur >= (int)s_cartN) return;
@@ -29451,19 +29503,13 @@ static void cartEnterTitle() {
   char t[3][24] = {{0}, {0}, {0}};
   char tn[9] = {0};
   bool have = false;
-  if (bannerFsOk()) {   // title text lives in the file header: help lines @128, tier names @88
-    char path[40];
-    snprintf(path, sizeof(path), CART_DIR "/%s", c.file);
-    File f = arcada.open(path, O_READ);
-    if (f) {
-      uint8_t h[CART_HDR];
-      if (f.read(h, CART_HDR) == CART_HDR && memcmp(h, "ARC1", 4) == 0) {
-        for (int i = 0; i < 3; i++) { memcpy(t[i], h + 128 + i * 24, 23); for (int k = 0; k < 23; k++) if ((uint8_t)t[i][k] < 32 || (uint8_t)t[i][k] > 126) t[i][k] = 0; }
-        memcpy(tn, h + 88 + (g_variant & 3) * 8, 7);
-        for (int k = 0; k < 8; k++) if ((uint8_t)tn[k] < 32 || (uint8_t)tn[k] > 126) tn[k] = 0;
-        have = true;
-      }
-      f.close();
+  {   // title text lives in the file header: help lines @128, tier names @88
+    uint8_t h[CART_HDR];
+    if (cartHeader(c, h)) {
+      for (int i = 0; i < 3; i++) { memcpy(t[i], h + 128 + i * 24, 23); for (int k = 0; k < 23; k++) if ((uint8_t)t[i][k] < 32 || (uint8_t)t[i][k] > 126) t[i][k] = 0; }
+      memcpy(tn, h + 88 + (g_variant & 3) * 8, 7);
+      for (int k = 0; k < 8; k++) if ((uint8_t)tn[k] < 32 || (uint8_t)tn[k] > 126) tn[k] = 0;
+      have = true;
     }
   }
   if (!have) { strcpy(t[0], "Expansion cartridge"); strcpy(tn, kAiTierNames[g_variant & 3]); }
@@ -29490,7 +29536,7 @@ static void cartTitleTick(uint32_t pressed) {
 static void cartEnterPlaying() {
   if (s_cartCur < 0 || s_cartCur >= (int)s_cartN) { gameState = ST_GAME_PICKER; drawGamePicker(); return; }
   cartRelease();
-  uint16_t e = cartLoad(s_carts[s_cartCur].file);
+  uint16_t e = cartLoad(s_carts[s_cartCur].file, s_carts[s_cartCur].emb);
   if (e) { cartError(e, NULL); return; }
   CartVm& v = *s_cv;
   CartRec* r = cartRecMake(s_cartCur);
@@ -29588,13 +29634,10 @@ static void cartDrawHelp() {
   ptc(COL_TEXT, 34, 20, "HOW TO PLAY");
   canvas->fillRect(4, 31, 152, 1, animBlend(COL_BG, cc, 140));
   ptc(COL_KEY, 4, 37, c.blurb);
-  char path[40];
-  snprintf(path, sizeof(path), CART_DIR "/%s", c.file);
-  if (bannerFsOk()) {
-    File f = arcada.open(path, O_READ);
-    if (f) {
-      uint8_t h[CART_HDR];
-      if (f.read(h, CART_HDR) == CART_HDR && memcmp(h, "ARC1", 4) == 0) {
+  {
+    uint8_t h[CART_HDR];
+    if (cartHeader(c, h)) {
+      {
         canvas->setTextColor(COL_TEXT);
         for (int i = 0; i < 3; i++) {
           char t[24];
@@ -29612,7 +29655,6 @@ static void cartDrawHelp() {
         canvas->print(" v");
         canvas->print((int)h[6]);
       }
-      f.close();
     }
   }
   ptc(COL_TEXT, 4, 118, "B: back");

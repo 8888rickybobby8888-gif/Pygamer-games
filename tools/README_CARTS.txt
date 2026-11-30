@@ -13,6 +13,11 @@ Files in this folder
   builtin_games.txt the built-in game names (used by the Game Maker page's name check)
   install_assets.ps1 -Carts   copies tools\out\carts\*.arc to <drive>:\carts\
 
+EMBEDDED CARTS
+  embed_carts.py builds EmbeddedCarts.h from out/carts/*.arc so chosen carts live inside the firmware (default: the four
+  progression games; --all for every cart, about 4 KB flash each). A cart in /carts with the same file name replaces
+  the embedded one. Rebuild and flash the sketch after running it.
+
 INSTALL
   1. python make_carts.py                      (needs only Python 3; compiles and self-tests every cart)
   2. On the PyGamer: Settings > USB drive      (the drive shows up on the PC)
