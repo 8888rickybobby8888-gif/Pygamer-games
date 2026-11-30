@@ -5,7 +5,7 @@ Installs optional Arcadia content onto the PyGamer USB drive:
   -Portal    the Portal hand-made levels  out\portal.lvl  ->  <drive>\packs\portal.lvl
   -Words     the Hangman / Wordle word list  out\words.txt  ->  <drive>\data\words.txt  (build it with make_words.py)
   -Carts     the expansion cartridges  out\carts\*.arc  ->  <drive>\carts\  (build them with make_carts.py)
-  -CleanCarts  (with -Carts) also deletes every <drive>\carts\*.arc that is NOT in out\carts (retired cartridges), listing each one
+  -CleanCarts  (with -Carts) also deletes every <drive>\carts\*.arc that is NOT in out\carts (stale cartridges), listing each one
   -Roms      the CHIP-8 ROMs  out\roms\*.ch8 (+ *.key)  ->  <drive>\roms\  (build them with make_roms.py)
   -Levels    your custom level slot files  out\levels\g<id>s<slot>[a|b].lvl  ->  <drive>\levels\  (save them from creator\arcadia_levels.html)
   -Quest     the Portal Quest world  out\quest.wld  ->  <drive>\worlds\quest.wld  (build it with make_quest_world.py)

@@ -9,8 +9,7 @@ screen, per-cart high scores, and hot-seat 2 Player if the cart declares it.
 Files in this folder
   make_carts.py     compiler + self-test:  python make_carts.py   (builds tools/out/carts/*.arc)
   arcvm_ref.py      reference interpreter = the specification of the VM (also used by the self-test)
-  carts/*.arcl      the cartridge sources (11 games, see below) - read them, copy them, change them
-  carts/retired/    old sources that duplicated built-in games (NOT compiled; kept for reference)
+  carts/*.arcl      the cartridge sources (22 games, see below) - read them, copy them, change them
   builtin_games.txt the built-in game names (used by the Game Maker page's name check)
   install_assets.ps1 -Carts   copies tools\out\carts\*.arc to <drive>:\carts\
 
@@ -113,8 +112,14 @@ THE CARTRIDGES (the expansion list)
   PINBALL       flippers + bumpers + combos        BASE DEFENSE  build turrets, survive waves
   ARCHERY       wind + steady-aim, 10 arrows       FISHING       hook a fish, reel it in
   BOWLING       10 real frames, curve the ball     LIFE LAB      Conway's Life as a score game
-  TINY DUNGEON  turn-based crawler
-  The firmware lists at most 16 carts. Keep each cart under about 4.5 KB.
+  TINY DUNGEON  turn-based crawler                 BRIX          smash the wall
+  METEOR DODGE  weave and collect                  HOPPER        cross the road
+  STAR INVADERS repel the fleet                    MOON LANDER   land softly
+  PAIRS         match the cards                    RALLY PONG    outlast the CPU
+  TURBO RACER   beat the clock                     SKY RUNNER    run and jump
+  SNAKE PLUS    snake with powers                  ZAP ZAP       whack and dodge
+  (the last eleven are the formerly retired carts)
+  The firmware lists at most 16 carts, sorted by name, so with 22 sources only 16 show up on the board. Keep each cart under about 4.5 KB.
 
 NAMES
   make_carts.py does not check cart names against the built-in games: a cart may share a name or genre with one.
